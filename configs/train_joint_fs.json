@@ -1,0 +1,208 @@
+{
+    "project": "mopsegnet_joint",
+    "name": "UKT_fs_cv4",
+    "group": "UKT",
+    "n_gpu": 1,
+    "wandb_entity": "ayaghoul",
+    "wandbkey": "09466e06f33b492890449cd96c85a93e1fca31e9",
+    "debug": false,
+
+    "logs": {
+        "reg_ckpt_path": false,
+        "seg_ckpt_path": false
+    },
+
+    "training": {
+        "reg_train": true,
+        "seg_train": true,
+        "joint_train": true
+    },
+
+    "data_loader": {
+        "data_dir": "/home/raghoul1/VideoFlow2/data/UKT",
+        "kdata_dir": "/home/raghoul1/dataset/cine",
+        "sampling": "none",
+        "csv": "/home/raghoul1/VideoFlow2/data/UKT/training4.csv",
+        "mask_root_dir": "/mnt/qdata/projects/CINE/VISTA_masks",
+        "data_head": ["subject", "filename", "filepath", "ED", "ES"],
+        "batch_size": 4,
+        "batch_size_none": 2,
+        "num_neighbouring": 3,
+        "num_workers": 2,
+        "R_list": [1],
+        "img_size": [224, 224],
+        "segmentation": true,
+        "data_amount": 400000,
+        "repeator": false
+    },
+
+    "test_data_loader": {
+        "data_dir": "/home/raghoul1/VideoFlow2/data/UKT",
+        "kdata_dir": "/home/raghoul1/dataset/cine",
+        "sampling": "none",
+        "csv": "/home/raghoul1/VideoFlow2/data/UKT/testing4.csv",
+        "mask_root_dir": "/mnt/qdata/projects/CINE/VISTA_masks",
+        "data_head": ["subject", "filename", "filepath", "ED", "ES"],
+        "batch_size": 1,
+        "num_neighbouring": 3,
+        "num_workers": 1,
+        "R_list": [1],
+        "img_size": [224, 224],
+        "segmentation": true,
+        "data_amount": 10000,
+        "repeator": false
+    },
+
+
+    "test_subject": {
+        "data_path": "/home/raghoul1/VideoFlow2/data/UKT/Sub0132/Sub0132_4d.npy",
+        "seg_ref_path": "/home/raghoul1/VideoFlow2/data/UKT/Sub0132/Sub0132_frame20_gt.nii.gz",
+        "seg_mov_path": "/home/raghoul1/VideoFlow2/data/UKT/Sub0132/Sub0132_frame6_gt.nii.gz",
+        "slice_num": 5,
+        "ed": 20,
+        "es": 6
+    },
+
+    "model":{
+        "registrator":{
+            "Denoiser": false,
+            "num_channels": 1,
+            "num_heads": 1,
+            "iters": 6,
+            "down_ratio": 4,
+            "feat_dim": 128,
+            "corr_fn": "default",
+            "corr_levels": 4,
+            "corr_radius": 4,
+            "mixed_precision": true,
+            "context_3D": false,
+            "k_conv": [1, 15],
+            "PCUpdater_conv": [1, 7],
+            "feat_channels": 1,
+            "ctx_channels": 3,
+            "mop": true
+        },
+        "segmentator":{
+            "num_channels": 1,
+            "num_seg_classes": 4,
+            "model_type": "unet"
+        }
+    },
+
+    "optimizer": {
+        "type": "AdamW",
+        "args":{
+            "lr": 0.000125,
+            "weight_decay": 0.0001,
+            "amsgrad": true,
+            "eps": 1e-8
+        },
+        "seg_args":{
+            "lr": 0.0001,
+            "weight_decay": 0.00005,
+            "amsgrad": true,
+            "eps": 1e-8
+        }
+    },
+
+    "loss_functions": {
+        "args": {
+            "iterative_losses": ["photometric","smooth"],
+            "pred_seg_weight": false,
+            "include_weighting": false,
+            "iteration_gamma": 0.85,
+            "loss_names": [
+                "photometric",
+                "smooth"
+            ],
+            "loss_weights": [
+                1,
+                0.05
+            ],
+            "loss_args": {
+                "photometric": {
+                    "mode": "L1"
+                },
+                "smooth": {
+                    "mode": 1
+                },
+                "temporal_smooth": {
+
+                }
+            }
+        }
+    },
+
+    
+    "seg_loss_functions": {
+        "args": {
+            "iterative_losses": [],
+            "iteration_gamma": 0.85,
+            "include_unlabeled": false,
+            "loss_names": [
+                "multi_dice_loss"
+            ],
+            "loss_weights": [
+                0.05
+            ],
+            "loss_args": {
+                "multi_dice_loss":{
+                    "n_class":4, 
+                    "weight_type":"Uniform", 
+                    "no_bg":false,
+                    "softmax":true, 
+                    "source_one_hot":false,
+                    "eps":1e-6,
+                    "sub_loss_weights": [1, 1]
+                },
+                "adaptive_dice_loss":{
+                    "n_classes":4
+                }
+            }
+        }
+    },
+
+    "cons_loss_functions": {
+        "args": {
+            "iterative_losses": [],
+            "iteration_gamma": 0.85,
+            "include_unlabeled": false,
+            "loss_names": [
+                "multi_dice_loss"
+            ],
+            "loss_weights": [
+                0.01
+            ],
+            "loss_args": {
+                "multi_dice_loss":{
+                    "n_class":4, 
+                    "weight_type":"Uniform", 
+                    "no_bg":false,
+                    "softmax":true, 
+                    "source_one_hot":false,
+                    "eps":1e-6,
+                    "sub_loss_weights": [1, 1]
+                },
+                "adaptive_dice_loss":{
+                    "n_classes":4
+                }
+            }
+        }
+    },
+
+
+    "trainer": {
+        "epochs": 10,
+        "clip": 1.0,
+        "group": true,
+        "dropout": 0.0,
+        "results_dir": "/home/raghoul1/MOPNet/results",
+        "save_dir": "/home/raghoul1/MOPNet/logs",
+        "resume": false,
+        "gamma": 0.8,
+        "use_mixed_precision": true,
+        "seg_frequency": 2,
+        "log_frequency": 200,
+        "save_frequency": 2000
+    }
+}
