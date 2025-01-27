@@ -15,7 +15,7 @@ def main(json_file_path):
 
     if config['debug']:
         mode = 'debug'
-        os.environ['CUDA_VISIBLE_DEVICES'] = "0"
+        os.environ['CUDA_VISIBLE_DEVICES'] = "3"
     else:
         mode = 'train'
         os.environ["WANDB_API_KEY"] = config['wandbkey']
@@ -55,7 +55,8 @@ def main(json_file_path):
 
     ## Step I: train the registration network:
     if config['logs']['reg_ckpt_path']:
-        model.load_state_dict(torch.load(config['logs']['reg_ckpt_path'])['state_dict'])
+        model.load_state_dict(torch.load(config['logs']['reg_ckpt_path'])['state_dict'], strict=False)
+        print('loaded checkpoint:', config['logs']['reg_ckpt_path'])
 
     if config['training']['reg_train']:
         trainer = MOPSegNet_Trainer(config, model=model, data_loader=train_loader, val_data_loader=test_loader, freeze_mode="seg")

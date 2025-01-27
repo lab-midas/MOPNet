@@ -8,7 +8,7 @@ from .utils_strain import roll_to_center
 def plot_Err_Ecc(data_list):
     x = np.arange(len(data_list[0])) / (len(data_list[0]) - 1)
     fig, ax = plt.subplots(1, figsize=(5, 4))
-    x_new = np.linspace(x.min(), x.max(), 100)  # 300 points for a smoother curve
+    x_new = np.linspace(x.min(), x.max(), 1000)  # 300 points for a smoother curve
     # Create a cubic spline interpolation of the data
     colors = ['red', 'blue', 'violet', 'green', 'yellow', 'orange']
     labels = ['Radial', 'Circumferential']
@@ -27,8 +27,7 @@ def plot_Err_Ecc(data_list):
     ax.legend()
 
 
-def plot_E_on_img(img, mask_es, ES, Myo_label, E, map):
-    slice_z = 6
+def plot_E_on_img(img, mask_es, ES, Myo_label, slice_z, E, map):
     img_es = np.transpose(img[:, ES], (1, 2, 0))
     cx, cy, cz = center_of_mass(mask_es == 1)
     img_es = roll_to_center(img_es, cx, cy)
@@ -36,7 +35,7 @@ def plot_E_on_img(img, mask_es, ES, Myo_label, E, map):
     mask_E = E[:, :, :, ES].mean(2)
     mask_E[mask_roll[..., ES] != Myo_label] = 0
     plt.imshow(img_es[..., slice_z], cmap='gray')
-    plt.imshow(np.ma.masked_where(mask_roll[..., ES] != Myo_label, mask_E), cmap=map)
+    plt.imshow(np.ma.masked_where(mask_E != Myo_label, mask_E), cmap=map)
     plt.axis('off')
     plt.colorbar()
     plt.show()

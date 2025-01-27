@@ -1,13 +1,16 @@
-import merlintf
-import tensorflow as tf
-from tensorflow.signal import fft2d, ifft2d, ifftshift, fftshift
+import merlinth
 import numpy as np
 import torch
 from merlinth.layers.warp import WarpForward, WarpAdjoint
 # torch.cuda.empty_cache()
 import tensorflow as tf
 #import optotf.keras.warp
+#import merlintf
+import tensorflow as tf
+from tensorflow.signal import fft2d, ifft2d, ifftshift, fftshift
 
+def complex_scale(x, scale):
+    return tf.complex(tf.math.real(x) * scale, tf.math.imag(x) * scale)
 
 #class WarpForward(tf.keras.layers.Layer):
 #    def __init__(self):
@@ -56,12 +59,12 @@ class ForwardMotionOp(tf.keras.layers.Layer):
         # mask: (x, y, t)
         dtype = tf.math.real(image).dtype
         scale = tf.math.sqrt(tf.cast(tf.math.reduce_prod(tf.shape(image)[-2:]), dtype))
-        img_th = torch.from_numpy(np.transpose(image, axes=(2, 0, 1))[None]).contiguous().cuda()
+        img_th = torch.from_numpy(np.copy(np.transpose(image, axes=(2, 0, 1)))[None]).cuda()
         image = self.W(img_th, self.flo)[0].cpu().detach().numpy()
         image_fft = fft2d(image)
         scale = tf.cast(scale, dtype=tf.math.real(image_fft).dtype)
-        kspace = merlintf.complex_scale(image_fft, 1/scale)
-        masked_kspace = merlintf.complex_scale(kspace, self.mask)
+        kspace = complex_scale(image_fft, 1 / scale)
+        masked_kspace = complex_scale(kspace, self.mask)
         masked_kspace = np.transpose(masked_kspace, axes=(2, 3, 0, 1))
         return masked_kspace
 
@@ -77,12 +80,12 @@ class AdjointMotionOp(tf.keras.layers.Layer):
         # kspace: (x, y, t)
         # mask: (x, y, t)
         kspace = np.transpose(kspace, axes=(2, 3, 0, 1))
-        masked_kspace = merlintf.complex_scale(kspace, self.mask)
+        masked_kspace = complex_scale(kspace, self.mask)
         dtype = tf.math.real(masked_kspace).dtype
         scale = tf.math.sqrt(tf.cast(tf.math.reduce_prod(tf.shape(masked_kspace)[-2:]), dtype))
-        image = torch.from_numpy(merlintf.complex_scale(ifft2d(masked_kspace), scale).numpy()).cuda()
-        image = self.WH(image[None], self.flo[None])[0].cpu().detach().numpy()
-        print(image.shape)
+        image = torch.from_numpy(complex_scale(ifft2d(masked_kspace), scale).numpy()).cuda()
+        image = self.WH(image[None], self.flo[None]).cpu().detach().numpy()[0, 0]
+        #print(image.shape)
         image = np.transpose(image, axes=(1, 2, 0))
         return image
 

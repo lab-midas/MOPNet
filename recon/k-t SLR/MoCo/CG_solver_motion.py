@@ -1,7 +1,6 @@
 import numpy as np
 import tensorflow as tf
 
-
 def CG_solver(b, A, At, D, Dt, w, Lam1, Lam2, Lam3, Lam4, Y1, Y2, Y3, mu1, mu2, beta1, beta2, X, THRESHOLD=1e-7, Niter=30):
     """
     A standard conjugate gradient solver.
