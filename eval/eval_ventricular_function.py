@@ -5,7 +5,7 @@ def calculate_volumes(vol_seg_ed, vol_seg_es, pixdim):
         Calculate volumes and derived metrics (LVESV, LVEDV, LVSV, LVEF) for ground truth and predictions.
 
         Parameters:
-            vol_seg_ed (np.ndarray): Ground truth End-Diastolic phase volumes.
+            vol_seg_ed (np.ndarray): Ground truth End-Diastolic phase volumes, with shape (ZZ, MM, NN), 1: LV and 3: RV
             vol_seg_es (np.ndarray): Ground truth End-Systolic phase volumes.
             pixdim (np.ndarray): Pixel dimensions in mm (length 4, with [time, x, y, z]).
 

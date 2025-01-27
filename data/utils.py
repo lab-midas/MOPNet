@@ -93,3 +93,35 @@ def crop(x, s):
 
     index_arrays = np.ix_(*idx)
     return x[index_arrays]
+
+
+def img_preprocessing(img, num_group_frames, img_size, normalize):
+        if img.ndim == 3 and img.shape[0] == num_group_frames and num_group_frames != 1:
+            if img.shape[-1] < img_size[-1] or img.shape[-2] < img_size[-2]:
+                img = zpad(img, (img.shape[0], *img_size))
+            img = crop_center(img, img_size[0], img_size[1])
+        elif img.ndim == 4:
+            if img.shape[-1] < img_size[-1] or img.shape[-2] < img_size[-2]:
+                img = zpad(img, (*img.shape[0:2], *img_size))
+            img = crop_center(img, img_size[0], img_size[1])
+        if normalize:
+            img = (img - np.min(img)) / (np.max(img) - np.min(img))
+        return img
+
+
+def img_preprocessing_batch(img, num_group_frames, img_size, normalize):
+    n_slices = img.shape[0]
+    return np.stack([img_preprocessing(img[z], num_group_frames, img_size, normalize) for z in range(n_slices)])
+
+
+def get_neighboring_frames(n_frames, n_t):
+    id1, id2 = [], []
+    for t in n_t:
+        idx1, idx2 = t - 1, t + 1
+        if t == 0:
+            idx1 = n_frames - 1
+        if t == (n_frames - 1):
+            idx2 = 0
+        id1.append(idx1)
+        id2.append(idx2)
+    return id1, id2

@@ -1,7 +1,6 @@
 import numpy as np
 import tensorflow as tf
 
-
 # forward and backward operator
 class ForwardOp(tf.keras.layers.Layer):
     def __init__(self, step_size):

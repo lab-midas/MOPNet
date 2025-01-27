@@ -70,9 +70,9 @@ def minSNandTVMotion(A, At, D, Dt, x_init, b, beta1, beta2, beta1rate=50, beta2r
             U, earray1 = CG_solver(b, A, At, D, Dt, Lambda, Lam1, Lam2, Lam3, Lam4, Wx, Wy, Wt, mu1, mu2, beta1, beta2, U)
 
             # plot a frame of the recon while it iterates
-            plt.title('A frame of the reconstruction')
-            plt.imshow(np.abs(U[0, :, :]), cmap='gray')
-            plt.show()
+            #plt.title('A frame of the reconstruction')
+            #plt.imshow(np.abs(U[0, :, :]), cmap='gray')
+            #plt.show()
 
             # cost calculations
             e = A(U) - b
