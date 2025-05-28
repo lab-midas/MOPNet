@@ -68,8 +68,9 @@ def _polar_grid(nx=128, ny=128):
 
 
 def _rescale_linear(array, new_min, new_max):
+    epsilon = 1e-8  # or something smaller depending on your precision needs
     minimum, maximum = np.min(array), np.max(array)
-    m = (new_max - new_min) / (maximum - minimum)
+    m = (new_max - new_min) / (maximum - minimum + epsilon)
     b = new_min - m * minimum
     return m * array + b
 
@@ -80,13 +81,13 @@ def _inpter2(Eij, k=10):
     y  = np.linspace(0,ny-1,ny)
     xq = np.linspace(0,nx-1,nx*k)
     yq = np.linspace(0,ny-1,ny*k)
-    f = interp2d(x,y,Eij,kind='linear')
+    f = interp2d(x,y,np.transpose(Eij),kind='linear')  # changed inter2d needs (m,n, (n x m)) so transpose is needed
     return f(xq, yq)
 
 
 def _get_lv2rv_angle(mask):
-    cx_lv, cy_lv = center_of_mass(mask > 1)[:2]
-    cx_rv, cy_rv = center_of_mass(mask == 1)[:2]
+    cx_rv, cy_rv = center_of_mass(mask > 1)[:2] # get center of mass of RV
+    cx_lv, cy_lv = center_of_mass(mask == 1)[:2]  # get center of mass of LV
     phi_angle = _py_ang([cx_rv - cx_lv, cy_rv - cy_lv], [0, 1])
     return phi_angle
 

@@ -1,45 +1,47 @@
 import numpy as np
-from scipy.ndimage import rotate
-from scipy.ndimage import gaussian_filter
-from scipy.interpolate import interp1d
+import os, csv
+import pandas as pd
+from collections import OrderedDict
+import nibabel as nib
 from scipy.ndimage.measurements import center_of_mass
+from .utils_strain import roll_to_center, Tensor
+from data.data_loader_feature_extraction import params
+from .plots import plot_AHA
 import matplotlib.pyplot as plt
-from tqdm import tqdm
-from .utils_strain import roll_to_center, _roll_to_center, _rescale_linear, _get_lv2rv_angle, _inpter2, _polar_grid, Tensor
-
+from scripts.predict_flow_new import fetch_flow_fields
 
 class MyocardialStrain():
+    """ The base class (DeepStrain) for calculating the myocardial strain """
 
     def __init__(self, mask, flow):
         self.mask = mask # 3D array representing the myocardial region
         self.flow = flow
 
-        assert len(mask.shape) == 3
-        assert len(flow.shape) == 4
+        assert len(mask.shape) == 3  # MM x NN x Slc
+        assert len(flow.shape) == 4  # MM x NN x Slc x 2
         assert mask.shape == flow.shape[:3]
-        assert flow.shape[-1] == 3
+        assert flow.shape[-1] == 2  # 2D flow field, has only vertical and horizontal components
 
-    def calculate_strain(self, lv_label=1):
-        cx, cy, cz = center_of_mass(self.mask == lv_label)
+    def calculate_strain(self, img_label=2): # need to take the mayo_label as input NOT LV label
+        cx, cy, cz = center_of_mass(self.mask == img_label)
         nx, ny, nz = self.mask.shape
 
-        self.flow_rot = roll_to_center(self.flow, cx, cy)
-        self.mask_rot = roll_to_center(self.mask, cx, cy)
+        self.flow_rot = roll_to_center(self.flow, cx, cy)  # flow: (MM x NN x Slc x 2)
+        self.mask_rot = roll_to_center(self.mask, cx, cy)  # mask: (MM x NN x Slc)
 
-        ux, uy, uz = np.array_split(self.flow_rot, 3, -1)
-        Uxx, Uxy, Uxz = np.gradient(np.squeeze(ux))
+        ux, uy = np.array_split(self.flow_rot, 2, -1)   # each ux and uy is of dim: MM x NN x Slc
+        Uxx, Uxy, Uxz = np.gradient(np.squeeze(ux)) 
         Uyx, Uyy, Uyz = np.gradient(np.squeeze(uy))
-        Uzx, Uzy, Uzz = np.gradient(np.squeeze(uz))
+        Uzx, Uzy, Uzz = np.gradient(np.zeros(self.flow_rot.shape[:-1])) # since no flow in z direction, U will be zeros of same dimension
 
-        F = Tensor(Uxx, Uxy, Uxz, Uyx, Uyy, Uyz, Uzx, Uzy, Uzz)
+        F = Tensor(Uxx, Uxy, Uxz, Uyx, Uyy, Uyz, Uzx, Uzy, Uzz)  # 2x3
 
-        F.identity_add()
-        F = F.dot(F.transpose(), F)
-        F.identity_subtract()
+        F.identity_add() # 2x3
+        F = F.dot(F.transpose(), F) # 2x2
+        F.identity_subtract() # 2x2
 
         self.Err, self.Ecc, self.Erc, self.Ecr = convert_to_polar(mask=self.mask_rot,
                                                                   E=0.5 * F.asmat()[:, :, :, :2, :2])
-
 
 def polar_grid(nx=128, ny=128):
     """
@@ -57,7 +59,6 @@ def polar_grid(nx=128, ny=128):
     phi = (np.rad2deg(np.arctan2(y, x)) + 180).T
     r = np.sqrt(x ** 2 + y ** 2 + 1e-8)
     return phi, r
-
 
 def convert_to_polar(mask, E):
     """
@@ -96,301 +97,356 @@ def convert_to_polar(mask, E):
 
     return Err, Ecc, Erc, Ecr
 
-
-def convert_to_aha4d(tensor, mask):
+def get_es_ed_frames(file_dir_path, extract_frames = False, read_frames = False):
+    """ This methods calculates the ES & ED frame number based on the minimum & maximum volumes of the 3D MRI image \
+    by scanning all the time frames of the 4D MRI image.
     """
-       Transforms 4D tensor into AHA standardized coordinate system.
-
-       Args:
-           tensor: 4D strain tensor array.
-           mask: 3D segmentation mask.
-
-       Returns:
-           Processed tensor and mask in AHA coordinates.
-       """
-
-    Tensor = tensor.copy()
-    Mask = mask.copy()
-
-    Tensor[Mask != 2, :] = 0
-
-    # rotate to have RV center of mass on the right
-    angle = _get_lv2rv_angle(Mask)
-    Tensor = rotate(Tensor, -angle, reshape=False, order=0)
-    Mask = rotate(Mask, -angle, reshape=False, order=1).clip(0, 3).round()
-
-    # roll to center
-    cx, cy = center_of_mass(Mask > 1)[:2]
-    Tensor = np.flipud(np.rot90(_roll_to_center(Tensor, cx, cy)))
-    Mask = np.flipud(np.rot90(_roll_to_center(Mask, cx, cy)))
-
-    # remove slices that do not contain tissue labels
-    ID = Mask.sum(axis=(0, 1)) > 0
-    Mask = Mask[:, :, ID]
-    Tensor = Tensor[:, :, ID]
-
-    return Tensor, Mask
-
-
-class PolarMap():
-
-    def __init__(self, Err, Ecc, mask):
-        """ Plot Err and Ecc in a PolarMap using a segmentation of the heart as reference.
-            Assuming mask==2 yields the myocardium labels.
-        """
-
-        self.Err = Err
-        self.Ecc = Ecc
-        self.mask = mask
-
-    def project_to_aha_polar_map(self, label=2):
-        # Projects strain data onto an AHA polar map
-        Err = self.Err.copy()
-        Ecc = self.Ecc.copy()
-        mask = self.mask.copy()
-
-        # Filters strain tensors to include only the myocardium (label=2)
-        Err[mask != label] = 0
-        Ecc[mask != label] = 0
-
-        #plt.imshow(mask[:, :, 6])
-        #plt.show()
-
-        # rotate to have RV center of mass on the right
-        angle = _get_lv2rv_angle(mask)
-        Ecc = rotate(Ecc, -angle, reshape=False, order=0)
-        Err = rotate(Err, -angle, reshape=False, order=0)
-        mask = rotate(mask, -angle, reshape=False, order=1).clip(0, 3).round()
-
-        plt.imshow(mask[:, :, 6])
-        plt.show()
-
-        # roll to center
-        #cx, cy = center_of_mass(mask > 1)[:2]
-        #Ecc = np.flipud(np.rot90(_roll_to_center(Ecc, cx, cy)))
-        #Err = np.flipud(np.rot90(_roll_to_center(Err, cx, cy)))
-        #mask = np.flipud(np.rot90(_roll_to_center(mask, cx, cy)))
-
-        #plt.imshow(mask[:, :, 6])
-        #plt.show()
-
-        # remove slices that do not contain tissue labels
-        ID = mask.sum(axis=(0, 1)) > 0
-        mask = mask[:, :, ID]
-        Err = Err[:, :, ID]
-        Ecc = Ecc[:, :, ID]
-        Err = Err.transpose((2, 0, 1))
-        Ecc = Ecc.transpose((2, 0, 1))
-
-        # Uses interpolation to resample strain values over polar grid coordinates
-        print('... radial strain')
-        V_err = self._project_to_aha_polar_map(Err)
-        print('... circumferential strain')
-        V_ecc = self._project_to_aha_polar_map(Ecc)
-        results = {'V_err': V_err, 'V_ecc': V_ecc, 'mask': mask}
-
-        return results
-
-
-    def _project_to_aha_polar_map(self, E, nphi=360, nrad=100, dphi=1):
-        """
-            Projects the strain tensor onto an AHA-compliant polar map.
-
-            Args:
-                E: 3D strain tensor with shape (nz, height, width), where nz is the number of slices.
-                nphi: Number of angular divisions for the polar grid (default: 360, corresponding to 1-degree resolution).
-                nrad: Number of radial divisions for the polar grid (default: 100).
-                dphi: Angular step size for the polar map segmentation (default: 1 degree).
-
-            Returns:
-                V: A 3D array with dimensions (nz, nphi/dphi, nrad) containing the strain values projected
-                   onto the polar grid for each slice.
-            """
-        nz = E.shape[0]
-        angles = np.arange(0, nphi, dphi)
-        V      = np.zeros((nz, angles.shape[0], nrad))
-
-        for rj in range(nz):
-            # Upsample the 2D strain map of the current slice
-            Err_q  = _inpter2(E[rj] ,20)
-
-            # Get the polar grid (angles and radii) for the current slice
-            PHI, R = _polar_grid(*Err_q.shape)
-            PHI = PHI.ravel()
-            R   = R.ravel()
-
-            # Loop over each angular segment
-            for k, pmin in tqdm(enumerate(angles)):
-                pmax = pmin + dphi / 2.0  # Define the angular range for the current segment
-
-                # Get values for angle segment
-                PHI_SEGMENT = (PHI >= pmin) & (PHI <= pmax)
-                Rk = R[PHI_SEGMENT] # Radii within the angular segment
-                PHIk = PHI[PHI_SEGMENT] # Angles within the angular segment
-                Vk = Err_q.ravel()[PHI_SEGMENT] # Corresponding strain values
-
-                # Filter out zero-valued strain components
-                Rk = Rk[np.abs(Vk) != 0]
-                Vk = Vk[np.abs(Vk) != 0]
-
-                if len(Vk) == 0:  # Skip if no valid strain values in the segment
-                    continue  # this might not be the best
-
-                # Rescale the radii to match the current slice range
-                Rk = _rescale_linear(Rk, rj, rj + 1)
-
-                # Define finer radial sampling for the polar grid
-                r = np.arange(rj, rj + 1, 1.0 / nrad)
-
-                # Interpolate strain values for finer radial resolution
-                f = interp1d(Rk, Vk)
-                v = f(r)
-
-                # Accumulate the interpolated values into the polar map array
-                V[rj, k] += v
-
-        return V
-
-    def construct_polar_map(self, tensor, start=30, stop=70, sigma=12):
-        """
-            Constructs a polar map from a 3D tensor by applying filtering
-
-            Args:
-                tensor: 3D numpy array representing the input tensor (e.g., strain tensor or other data).
-                start: Starting index for slicing along the third dimension (default: 30).
-                stop: Ending index for slicing along the third dimension (default: 70).
-                sigma: Standard deviation for the Gaussian filter (default: 12).
-
-            Returns:
-                E: Processed 2D array representing the polar map.
-                mu: List containing the mean value of the sliced tensor and the computed 17-segment means.
-        """
-
-        E = tensor.copy()
-        mu = E[:, :, start:stop].mean()
-
-        nz = E.shape[0]
-        E = np.concatenate(np.array_split(E[:, :, start:stop], nz), axis=-1)[0]
-
-        # Calculate the width of each segment in the merged array
-        old = E.shape[1] / nz
-
-        # Apply Gaussian filtering to each segment along the merged array
-        for j in range(nz - 1):
-            xi = int(old // 2 + j * old) #  Start index of the current segment
-            xj = int(old + old // 2 + j * old) # End index of the current segment
-
-            # Apply Gaussian filter twice to smooth the current segment
-            E[:, xi:xj] = gaussian_filter(E[:, xi:xj], sigma=sigma, mode='wrap')
-            E[:, xi:xj] = gaussian_filter(E[:, xi:xj], sigma=sigma, mode='wrap')
-
-        # Split the processed array back into `nz` slices along the second dimension
-        E = np.stack(np.array_split(E, nz, axis=1))
-
-        # Apply Gaussian filtering to the entire 3D array
-        E = gaussian_filter(E, sigma=sigma, mode='wrap')
-        E = gaussian_filter(E, sigma=sigma, mode='wrap')
-
-        # Rearrange the slices into 4 parts (e.g., for AHA 17-segment model processing)
-        E = [E[0][None]] + [E[1:3]] + np.array_split(E[3:], 2, axis=0)
-
-        # Compute the mean of each part to consolidate the data
-        E = [np.mean(E[i], axis=0) for i in range(4)]
-        E = np.concatenate(E, axis=1)
-        old = E.shape[1] / 4
-        # Apply Gaussian filtering to segments of the concatenated map
-        for j in range(3):
-            xi = int(old // 2 + j * old)
-            xj = int(old + old // 2 + j * old)
-            E[:, xi:xj] = gaussian_filter(E[:, xi:xj], sigma=sigma, mode='wrap')
-            E[:, xi:xj] = gaussian_filter(E[:, xi:xj], sigma=sigma, mode='wrap')
-        # Final Gaussian filtering of the entire polar map
-        E = gaussian_filter(E, sigma=sigma, mode='wrap')
-        E = gaussian_filter(E, sigma=sigma, mode='wrap')
-
-        mu = [mu] + self._get_17segments(E)
-
-        return E, mu
-
-    def _get_17segments(self, data):
-        """
-            Computes the 17-segment model by dividing input data into anatomical segments and calculating their means.
-
-            Args:
-                data: 2D or 3D array representing the polar map or similar data.
-
-            Returns:
-                c: List of mean values for the 17 segments.
-            """
-
-        # Split the data into 4 concentric regions along the last axis
-        c1, c2, c3, c4 = np.array_split(data, 4, axis=-1)
-        c2 = np.roll(c2, -45, 0)
-        # c2 = np.roll(c2,-90,0)
-
-        # Divide the regions into angular segments and compute their means
-        c4 = [np.mean(ci) for ci in np.array_split(c4, 6, axis=0)]
-        c4 = list(np.roll(np.array(c4), -1))
-        c3 = [np.mean(ci) for ci in np.array_split(c3, 6, axis=0)]
-        c3 = list(np.roll(np.array(c3), -1))
-        c2 = [np.mean(ci) for ci in np.array_split(c2, 4, axis=0)]
-        # c2 = list(np.roll(np.array(c2),-1))
-        c1 = [np.mean(c1)]
-
-        c = c4 + c3 + c2 + c1
-
-        return c
-
-    def _get_17segments_RC(self, data1, data2):
-
-        def _rc(a, b):
-            # return np.mean(np.abs((b-a)/b)*100)
-            return np.mean(((b - a) / b) * 100)
-
-        c1_1, c2_1, c3_1, c4_1 = np.array_split(data1, 4, axis=-1)
-        c1_2, c2_2, c3_2, c4_2 = np.array_split(data2, 4, axis=-1)
-
-        c4 = [_rc(ci1, ci2) for ci1, ci2 in zip(np.array_split(c4_1, 6, axis=0),
-                                                np.array_split(c4_2, 6, axis=0))]
-        c4 = list(np.roll(np.array(c4), -1))
-
-        c3 = [_rc(ci1, ci2) for ci1, ci2 in zip(np.array_split(c3_1, 6, axis=0),
-                                                np.array_split(c3_2, 6, axis=0))]
-        c3 = list(np.roll(np.array(c3), -1))
-
-        c2 = [_rc(ci1, ci2) for ci1, ci2 in zip(np.array_split(c2_1, 4, axis=0),
-                                                np.array_split(c2_2, 4, axis=0))]
-        c2 = list(np.roll(np.array(c2), -1))
-        c1 = [_rc(c1_1, c1_2)]
-
-        c = c4 + c3 + c2 + c1
-
-        return c
+    if extract_frames: # when true, it will create the csv with frame information in it
+        subject_list = sorted(os.listdir(file_dir_path))
+        for subject_id in subject_list:
+            try:
+                data = OrderedDict()
+                data.update({"sub_id": subject_id})
+                nz_pixel_num_list = list()
+                img_dir_path = os.path.join(file_dir_path, subject_id)
+                data.update({"img_dir": img_dir_path})
+                
+                if os.path.isdir(img_dir_path): # its a directory when its a valid subject/data point
+                    img_seg_full = nib.load(os.path.join(img_dir_path, "seg_sa.nii.gz")).get_fdata()
+                    img_shape = img_seg_full.shape[:-1]
+                    
+                data.update({"x": img_shape[0], "y": img_shape[1], "slc": img_shape[2]})
+                tot_frames = img_seg_full.shape[-1]
+                data.update({"frames": tot_frames})
+                for frame in range(tot_frames):
+                    img_frame = img_seg_full[..., frame]
+                    
+                    # calculate non-zero pixels (those pixels that have only values 1,2,3 not 0 which is BG)
+                    id_nz = np.nonzero(np.any(img_frame != 0, axis=(0, 1)))[0]  # Get non-zero slices first, then get indices of those slices
+                    pixels_seg = np.sum(img_frame[:, :, id_nz] == 1, axis=(0, 1, 2)) # count total pixels for LV that have values in them in ES phase
+                    nz_pixel_num_list.append(pixels_seg)
+                
+                es_index = nz_pixel_num_list.index(min(nz_pixel_num_list))  # ES has minimum LV vol, so least num of pixels
+                ed_index = nz_pixel_num_list.index(max(nz_pixel_num_list))  # ED has maximum LV vol, so max num of pixels
+
+                data.update({"ES": es_index})
+                data.update({"ED": ed_index})
+                write_subject_data_to_file(data)
+                print(f"subject data to csv: SUCCESS, for subject:{subject_id}")
+                
+            except Exception as e:
+                print(f"Error in get_es_ed_frames: {e}, for subject: {subject_id}")
+                continue
+        
+def verify_es_ed_index(es_id, ed_id, pix_list):
+    """ Test method NOT is use """
+    
+    es_index = pix_list.index(min(pix_list))  # ES has minimum LV vol, so least num of pixels
+    ed_index = pix_list.index(max(pix_list))  # ED has maximum LV vol, so max num of pixels
+    
+    if ed_index == ed_id:
+        # both methods have same index, hence verified, do nothing just return
+        pass
+    # else:
+    #     ed_index = ed_id
+    
+    if es_index == es_id:
+        # both methods have same index, hence verified, do nothing just return
+        pass
+    # else:
+    #     es_index = es_id
+        
+    return es_index, ed_index
+
+def write_subject_data_to_file(subject_data):
+    """ Write the list of all the subjects of NAKO & UKBB into corressponding files. This file is written everytime calc_strain = True"""
+    if "nako" in subject_data["img_dir"].lower():
+        data_base = "nako"
+    else:
+        data_base = "ukbb"
+        
+    # store: subject_name, img_size(x, y, slice), total_frames, ES, ED, img_dir_path into csv file
+    file_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"SubjectList_{data_base}.csv")
+    field_names = [key for key, _ in subject_data.items()]
+    file_exists = os.path.exists(file_path) and os.path.getsize(file_path) > 0
+    with open(file_path, 'a', newline='') as csvfile:
+        writer = csv.DictWriter(csvfile, fieldnames = field_names)
+        if not file_exists:
+            writer.writeheader()
+        writer.writerow(dict(subject_data))
+
+def get_subjects_csv(database):
+    """ Reads the list of subjects (NAKO & UKBB) from the already written .csv file. """
+    # read: subject_name, img_size(x, y, slice), total_frames, ES, ED, img_dir_path from csv file
+    df = pd.read_csv(os.path.join(params["save_path"], f'SubjectList_{database}.csv'))
+    subject_list = df.to_dict('records')
+    return subject_list
+
+def check_equality_nparrays(flo, flo_new):
+    """ Test method to compare the values of the arrays """
+    if np.array_equal(flo, flo_new):
+        print("Arrays are not equal")
+        return True
+    return False
+
+def get_flow_fields(subject_id, database, phase="all", load_flo=True, ED=None, ES=None, save_flo=False):   
+    """
+    Get the flow fields for a given subject and phase.  
+    Args:
+        subject_id: ID of the subject.
+        database: Database name (e.g., "nako" or "ukbb").
+        phase: Phase of the flow field either "es"(for single flow 4D) or "all"(for all frame flow 5D) (default is "es"). 
+    """
+    try:
+        
+        if load_flo:  # means flow is already saved in the directory, need to load it
+            # load the flow field from the numpy file in zipped format
+            flow_field = np.load(os.path.join(params["save_path"], 
+                                              params["model_configs"]["flo_save_dir"],
+                                              f'{database}', "R1", subject_id, f'{subject_id}_flo.npz'))
+            flo = flow_field[f"flo_{phase.lower()}"]  # flo_es: (Slc x MM x NN x 2), # flo_all: (Slc x Tf x MM x NN x 2)  
+            if phase == "es": # flo: 4D
+                flo = np.transpose(flo, (1, 2, 0, 3)) # (MM x NN x slc x 2)
+            else:  # flo: 5D
+                flo = np.transpose(flo, (2, 3, 0, 4, 1)) # (MM x NN x slc x 2 x Tf)
+            del(flow_field)
+            return flo
+        
+        else:  # means flow is not saved in the directory, need to calculate it
+            flow_field = fetch_flow_fields(subject_id, database, phase="all", ED=ED, ES=ES, save_flo=save_flo)
+            flo = flow_field  # flo_es: (Slc x MM x NN x 2), # flo_all: (Slc x Tf x MM x NN x 2)   
+            if phase == "es": # flo: 4D
+                flo = np.transpose(flo, (1, 2, 0, 3)) # (MM x NN x slc x 2)
+            else:  # flo: 5D
+                flo = np.transpose(flo, (2, 3, 0, 4, 1)) # (MM x NN x slc x 2 x Tf)
+            del(flow_field)
+            return flo
+    
+    except Exception as e:
+        print(f"Error in get_flow_fields for {subject_id}: {e}")
+        return None
+
+def write_strain_data_to_file(subject_strain_data, db):
+    """ Write the strain data for each subject into the StrainFeautues.scv for both NAKO & UKBB"""
+    if "nako" in db.lower():
+        data_base = "nako"
+    else:
+        data_base = "ukbb"
+        
+    strain_csv_file = f"StrainFeatures_{data_base}.csv"
+        
+    # store: subject_ID, radial strain, circumferential strain, time frame 
+    file_path = os.path.join(params["save_path"], strain_csv_file)
+    field_names = [key for key, _ in subject_strain_data.items()]
+    file_exists = os.path.exists(file_path) and os.path.getsize(file_path) > 0
+    with open(file_path, 'a', newline='') as csvfile:
+        writer = csv.DictWriter(csvfile, fieldnames = field_names)
+        if not file_exists:
+            writer.writeheader()
+        writer.writerow(dict(subject_strain_data))
+
+def read_strain_data_from_csv(path, database):
+    """ Read the strain data for each subject from the earlier written StrainFeatures .csv file and formualtes them into a list and return the list. """
+    # read: subject_name, img_size(x, y, slice), total_frames, ES, ED, img_dir_path from csv file
+    df = pd.read_csv(os.path.join(os.path.dirname(os.path.abspath(__file__)), f'StrainFeatures_{database}.csv'))
+    records = df.to_dict('records')
+    record_dict = {record["Subject_ID"]:record for record in records}
+    return record_dict
+
+def get_subjects_strain_csv(database):
+    """ Reads the list of subjects (NAKO & UKBB) from the already written strain features .csv file. """
+    # read: subject_name, img_size(x, y, slice), total_frames, ES, ED, img_dir_path from csv file
+    df = pd.read_csv(os.path.join(params["save_path"], f'StrainFeatures_{database}.csv'))
+    subject_list = df.to_dict('records')
+    for subject in subject_list:
+        # convert string to list of floats
+        subject["RadialStrain"] = [float(data.strip()) for data in subject["RadialStrain"].replace("[","").replace("]", "").split(",")]
+        subject["CircumferentialStrain"] = [float(data.strip()) for data in subject["CircumferentialStrain"].replace("[","").replace("]", "").split(",")]
+        subject["TimeFrame"] = [int(data.strip()) for data in subject["TimeFrame"].replace("[","").replace("]", "").split(",")]
+   
+    return subject_list
+
+def roll_masks_to_center(mask, roll_label):
+    """ Rolls the mask to center the specified label (e.g., myocardium) in the mask."""
+    # centre the es and ed masks
+    cx, cy, cz = center_of_mass(mask == roll_label)
+    mask_rolled = roll_to_center(mask, cx, cy)
+    return mask_rolled
+
+def compute_strain_es(flo, mask_ed, ES, strain_save_path, database, calc_strain):
+    """ Computes the strain for the ES phase using the flow fields and mask for the ED phase. 
+        If calc_strain is True, it computes the strain and saves it to npz files.
+        If calc_strain is False, it reads the strain data from saved npz files.
+    """
+    try:
+        
+        if calc_strain:
+        
+            Myo_label = 2  # for myocardium, not LV or RV
+            
+            # print("executing for tf:", time_frame)
+            strain = MyocardialStrain(mask=mask_ed, flow=flo[...]) # mask >> (MM x NN x slc), flow: ED phase: >> (MM x NN x slc x 2)
+
+            # strain = MyocardialStrain(mask=mask_ed, flow=flo[..., time_frame]) # mask >> (MM x NN x slc), flow: ED phase: >> (MM x NN x slc x 2)
+            strain.calculate_strain(img_label=Myo_label) # need to give myo label not LV label, so that it can crop based on the centre of myocardium label
+
+            strain.Err[strain.mask_rot != Myo_label] = 0.0 # set all the pixels that are not in the myocardium to 0
+            strain.Ecc[strain.mask_rot != Myo_label] = 0.0 # Err, Ecc are 3D: (MM x NN x slc)
+
+
+            GRS = 100 * strain.Err[strain.mask_rot == Myo_label].mean()
+            GCS = 100 * strain.Ecc[strain.mask_rot == Myo_label].mean()
+            
+            err_tensor_dict = {f"tf_{ES}": strain.Err}
+            ecc_tensor_dict = {f"tf_{ES}": strain.Ecc}
+            # print(GRS, GCS)
+                    
+            # save the Err and Ecc tensors to npy files 
+            if os.path.exists(strain_save_path):
+                print(f"Directory {strain_save_path} already exists. Skipping creation.") 
+            else:
+                os.makedirs(strain_save_path, exist_ok=True)
+                
+            np.savez_compressed(os.path.join(strain_save_path, f"Err.npz"), **err_tensor_dict)
+            np.savez_compressed(os.path.join(strain_save_path, f"Ecc.npz"), **ecc_tensor_dict)
+            return strain.Err, strain.Ecc  # (MM x NN x slc)
+        
+        else: # read from saved data
+            err_es = np.load(os.path.join(strain_save_path, f"Err.npz"))[f"tf_{ES}"]
+            ecc_es = np.load(os.path.join(strain_save_path, f"Ecc.npz"))[f"tf_{ES}"]
+            return err_es, ecc_es  # (MM x NN x slc)
+        
+        
+    except Exception as e:
+        print(f"Error in compute_strain_all: {e}")  
+        return None, None
+    
+    
+def compute_strain_all(flo, mask_ed, ES, strain_save_path, strain_data_sub, database, calc_strain):
+    """ Computes the strain for all time frames using the flow fields and mask for the ED phase. 
+        If calc_strain is True, it computes the strain and saves it to npz files.
+        If calc_strain is False, it reads the strain data from saved npz files.
+    """
+    try:
+        
+        if calc_strain:
+            # this will re write/append the StrainFeatures csv file with new data: Use Cautiously
+            
+            Radial = np.zeros((*mask_ed.shape, flo.shape[-1]))  # (MM, NN, slc, tf)
+            Circumferential = np.zeros((*mask_ed.shape, flo.shape[-1]))  # (MM, NN, slc, tf)
+            df_out = {'RadialStain': [], 'CircumferentialStrain': [], 'TimeFrame': []}
+            err_tensor_dict = {}
+            ecc_tensor_dict = {}
+            
+            Myo_label = 2  # for myocardium, not LV or RV
+            
+            for time_frame in range(flo.shape[-1]):  # loop through all the time frames
+                # print("executing for tf:", time_frame)
+                strain = MyocardialStrain(mask=mask_ed, flow=flo[..., time_frame]) # mask >> (MM x NN x slc), flow: ED phase: >> (MM x NN x slc x 2)
+
+                # strain = MyocardialStrain(mask=mask_ed, flow=flo[..., time_frame]) # mask >> (MM x NN x slc), flow: ED phase: >> (MM x NN x slc x 2)
+                strain.calculate_strain(img_label=Myo_label) # need to give myo label not LV label, so that it can crop based on the centre of myocardium label
+
+                strain.Err[strain.mask_rot != Myo_label] = 0.0 # set all the pixels that are not in the myocardium to 0
+                strain.Ecc[strain.mask_rot != Myo_label] = 0.0 # Err, Ecc are 3D: (MM x NN x slc)
+
+                Radial[:, :, :, time_frame] += strain.Err  # (MM, NN, slc, tf)
+                Circumferential[:, :, :, time_frame] += strain.Ecc  # (MM, NN, slc, tf)
+
+                GRS = 100 * strain.Err[strain.mask_rot == Myo_label].mean()
+                GCS = 100 * strain.Ecc[strain.mask_rot == Myo_label].mean()
+                # print(GRS, GCS)
+                
+                df_out['RadialStain'] += [GRS]
+                df_out['CircumferentialStrain'] += [GCS]
+                df_out['TimeFrame'] += [time_frame]
+                
+                err_tensor_dict[f"tf_{time_frame}"] = strain.Err
+                ecc_tensor_dict[f"tf_{time_frame}"] = strain.Ecc
+            
+            strain_data_sub.update({"RadialStrain": df_out['RadialStain']})
+            strain_data_sub.update({"CircumferentialStrain": df_out['CircumferentialStrain']})
+            strain_data_sub.update({"TimeFrame": df_out['TimeFrame']})
+            
+            write_strain_data_to_file(strain_data_sub, database)  # fill the csv files with strain data
+            
+            # save the Err and Ecc tensors to npy files 
+            if os.path.exists(strain_save_path):
+                print(f"Directory {strain_save_path} already exists. Skipping creation.") 
+            else:
+                os.makedirs(strain_save_path, exist_ok=True)
+                
+            np.savez_compressed(os.path.join(strain_save_path, f"Err.npz"), **err_tensor_dict)
+            np.savez_compressed(os.path.join(strain_save_path, f"Ecc.npz"), **ecc_tensor_dict)
+            
+            return Radial[..., ES], Circumferential[..., ES]
+        
+        else: # read from saved data
+            err_es = np.load(os.path.join(strain_save_path, f"Err.npz"))[f"tf_{ES}"]
+            ecc_es = np.load(os.path.join(strain_save_path, f"Ecc.npz"))[f"tf_{ES}"]
+            return err_es, ecc_es  # (MM x NN x slc)
+        
+    except Exception as e:
+        print(f"Error in compute_strain_all: {e}")  
+        return None, None
+    
+
+def extract_strain_features(database, logger = None, calc_strain=False, plot=False, phase="all", 
+                            save_polarmap=False, load_flo=True, 
+                            save_flo=False, sub_tot_num=None):
+    print("extracting strain features for database:", database.upper())
+    
+    subject_list = get_subjects_csv(database)
+    # decide the total number of subjects to process
+    if sub_tot_num is not None:  # if not given, then process all the subjects in the csv file
+        subject_list = subject_list[:sub_tot_num]  # limit the number of subjects to process
+    
+    Myo_label = 2
+    # strain_data_list = []
+    for subject in subject_list: # loop through all the subjects in the csv file
+        strain_data_sub = OrderedDict()
+        try:
+            ED = subject["ED"]
+            ES = subject["ES"]
+            strain_data_sub.update({"Subject_ID": subject["sub_id"]})
+            strain_data_sub.update({"ED": ED})
+            strain_data_sub.update({"ES": ES})
+            
+            strain_save_path = os.path.join(params["save_path"], 
+                                            params["model_configs"]["strain_path"],
+                                            database, subject["sub_id"])
+
+            mask_ed = nib.load(os.path.join(subject["img_dir"], "seg_sa.nii.gz")).get_fdata()[..., ED]  # segmented image for ED phase >> (MM, NN, slc)
+            mask_es = nib.load(os.path.join(subject["img_dir"], "seg_sa.nii.gz")).get_fdata()[..., ES]  # segmented image for ED phase >> (MM, NN, slc)
+            mask_es = roll_masks_to_center(mask_es, Myo_label)  # roll the es mask to the center of the myocardium
+                        
+            # load the flow fields for the subject for ED phase
+            flo = get_flow_fields(subject["sub_id"], database, phase=phase, ED=ED, ES=ES, load_flo=load_flo, save_flo=save_flo)  # flo: (MM x NN x slc x 2) or (MM x NN x slc x Tf x 2) based on the phase
+            if flo is None:
+                print(f"NO flow fields, skipping this subject ...")
+                continue
+                
+            if phase == "es": # only strain computatuon and save; MOSTLY NOT USED
+                # only signle flow field for ED phase, flow: (MM x NN x slc x 2)
+                Err_es, Ecc_es = compute_strain_es(flo, mask_ed, ES, strain_save_path, database, calc_strain)  # Err, Ecc: (MM x NN x slc)
+            else: # phase=all, it will also write strain csv files alsong with strain computation & save; USUALLY USED
+                # multiple flow fields for all the time frames, flow: (MM x NN x slc x 2 x Tf)
+                Err_es, Ecc_es = compute_strain_all(flo, mask_ed, ES, strain_save_path, strain_data_sub, database, calc_strain) # Err, Ecc: (MM x NN x slc)
+
+            plot_AHA(Err_es, Ecc_es, mask=mask_es, database=database, subject_name=subject["sub_id"], start_plot=plot, save_polarmap=save_polarmap)
+            print("plot SUCCESS")
+            print("strain extraction SUCCESS for subject:", subject["sub_id"])
+        
+        except Exception as e:
+            print(f"Error in extract_strain_features >> {e}")
+            print(f"skipping this subject ... :{subject['sub_id']}")
+            continue
+            
+    print("strain extraction COMPLETE for all subjects for database:", database.upper())
 
 
 if __name__ == '__main__':
-    MM, NN = 256,256
-    ED = 24
-    flo = np.random.rand(MM,NN,2)
-    mask_ed = np.random.rand(MM,NN)
-    Radial = np.zeros((*mask_ed.shape, flo.shape[-1]))
-    Circumferential = np.zeros((*mask_ed.shape, flo.shape[-1]))
-    df_out = {'RadialStain': [], 'CircumferentialStrain': [], 'TimeFrame': []}
-    Myo_label = 2
-    for time_frame in range(ED):
-        strain = MyocardialStrain(mask=mask_ed, flow=flo[..., time_frame, ED])
-        strain.calculate_strain(lv_label=1)
-
-        strain.Err[strain.mask_rot != Myo_label] = 0.0
-        strain.Ecc[strain.mask_rot != Myo_label] = 0.0
-
-        Radial[:, :, :, time_frame] += strain.Err
-        Circumferential[:, :, :, time_frame] += strain.Ecc
-
-        GRS = strain.Err[strain.mask_rot == Myo_label].mean()
-        GCS = strain.Ecc[strain.mask_rot == Myo_label].mean()
-        print(GRS, GCS)
-
-        df_out['RadialStain'] += [GRS]
-        df_out['CircumferentialStrain'] += [GCS]
-        df_out['TimeFrame'] += [time_frame]
+    pass
+    # get_es_ed_frames()
+    # extract_strain_features("nako")
+    # extract_strain_features("ukbb")

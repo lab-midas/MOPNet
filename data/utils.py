@@ -56,7 +56,8 @@ def zpad(x, s, mode='constant'):
             diff.append( (0, 0) )
 
     padval = tuple(i for i in diff)
-    return np.pad(x, padval, mode=mode)
+    x = np.pad(x, padval, mode=mode)
+    return x
 
 
 # centered cropping
@@ -72,11 +73,12 @@ def crop(x, s):
     m = np.asarray(np.shape(x), dtype='f')
 
     if m[0] < s[0]:
-        x = zpad(x , [s[0], m[1]])
+        x = zpad(x , [s[0], m[1], m[2]])  # change with zpad m[2]
         m[0] = s[0]
     if m[1] < s[1]:
-        x = zpad(x , [m[0], s[1]])
+        x = zpad(x , [m[0], s[1], m[2]])  # change with zpad m[2]
         m[1] = s[1]
+    
 
     if len(m) < len(s):
         m = [m, np.ones(1, len(s) - len(m))]
@@ -96,6 +98,9 @@ def crop(x, s):
 
 
 def img_preprocessing(img, num_group_frames, img_size, normalize):
+        # img: (num_group_frames, MM, NN) , 3 , 224 x 224 , true
+        # takes only one slice at a time, all group frames (f0,f1,f2) are taken at once slice by slice
+        # print("Image shape [0] in img_preprocessing when taking one slice", img.shape)
         if img.ndim == 3 and img.shape[0] == num_group_frames and num_group_frames != 1:
             if img.shape[-1] < img_size[-1] or img.shape[-2] < img_size[-2]:
                 img = zpad(img, (img.shape[0], *img_size))
@@ -105,11 +110,13 @@ def img_preprocessing(img, num_group_frames, img_size, normalize):
                 img = zpad(img, (*img.shape[0:2], *img_size))
             img = crop_center(img, img_size[0], img_size[1])
         if normalize:
-            img = (img - np.min(img)) / (np.max(img) - np.min(img))
+            epsilon = 1e-8
+            img = (img - np.min(img)) / (np.max(img) - np.min(img) + epsilon)
         return img
 
 
 def img_preprocessing_batch(img, num_group_frames, img_size, normalize):
+    # img: (n_slices, n_frames, MM, NN) , 3 , 224 x 224 , true
     n_slices = img.shape[0]
     return np.stack([img_preprocessing(img[z], num_group_frames, img_size, normalize) for z in range(n_slices)])
 

@@ -1,3 +1,6 @@
+""" This module contains functions to plot a bullseye plot for the given subject data.
+It is a core component for AHA plot used in the DeepStrain model."""
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
@@ -5,59 +8,74 @@ from matplotlib.lines import Line2D
 from .utils_strain import polar2cart
 
 
-def plot_bullseye(data, mu, vmin=None, vmax=None, savepath=None, cmap='RdBu_r', label='GPRS (%)',
+def plot_bullseye(sub_name, data, mu, vmin=None, vmax=None, savepath=None, cmap='RdBu_r', label='GPRS (%)',
                   std=None, cbar=True, color='white', fs=20, xshift=0, yshift=0, ptype='mesh', frac=False):
-    data = np.concatenate((data, data[:1]), 0)  # fill x map
+    """Plot a bullseye plot for the given subject data. This method is from DeepStrain model"""
+    
+    try:
+        
+        if data is not None and mu is not None:
+        
+            data = np.concatenate((data, data[:1]), 0)  # fill x map
 
-    rho = np.arange(0, 4, 4.0 / data.shape[1])
-    Theta = np.deg2rad(range(data.shape[0]))
-    [_, r] = np.meshgrid(Theta, rho)
+            rho = np.arange(0, 4, 4.0 / data.shape[1])
+            Theta = np.deg2rad(range(data.shape[0]))
+            [_, r] = np.meshgrid(Theta, rho)
 
-    fig, ax = plt.subplots(figsize=(6, 6))
-    # fig.subplots_adjust(left=0,right=1,bottom=0,top=1)
-    # ax.axis('tight') #creates errors
-    # ax.axis('off')
-    if ptype == 'mesh':
-        im = ax.pcolormesh(r * np.cos(Theta), r * np.sin(Theta), 100 * data.T,
-                           vmin=vmin, vmax=vmax, cmap=cmap, shading='gouraud')
-    else:
-        im = ax.contourf(r * np.cos(Theta), r * np.sin(Theta), 100 * data.T,
-                         vmin=vmin, vmax=vmax, cmap=cmap, shading='gouraud')
-    if cbar:
-        cbar = plt.colorbar(im, cax=fig.add_axes([0.15, -0.03, 0.7, 0.05]), orientation='horizontal')
+            fig, ax = plt.subplots(figsize=(15, 15))
+            # fig.subplots_adjust(left=0,right=1,bottom=0,top=1)
+            # ax.axis('tight') #creates errors
+            # ax.axis('off')
+            if ptype == 'mesh':
+                im = ax.pcolormesh(r * np.cos(Theta), r * np.sin(Theta), 100 * data.T,
+                                vmin=vmin, vmax=vmax, cmap=cmap, shading='gouraud')
+            else:
+                im = ax.contourf(r * np.cos(Theta), r * np.sin(Theta), 100 * data.T,
+                                vmin=vmin, vmax=vmax, cmap=cmap, shading='gouraud')
+            if cbar:
+                # cbar = plt.colorbar(im, cax=fig.add_axes([0.15, -0.03, 0.7, 0.05]), orientation='horizontal')
+                # cbar = plt.colorbar(im, cax=fig.add_axes([0.1, 0.04, 0.7, 0.03]), orientation='horizontal')
+                cbar = plt.colorbar(im, cax=fig.add_axes([0.15, 0.06, 0.7, 0.03]), orientation='horizontal')
 
-        new_ticks = []
-        new_ticks_labels = []
-        for i, tick in enumerate(cbar.ax.get_xticks()):
-            if i % 2 == 0:
-                new_ticks.append(np.round(tick))
-                new_ticks_labels.append(str(int(np.round(tick))))
+                new_ticks = []
+                new_ticks_labels = []
+                for i, tick in enumerate(cbar.ax.get_xticks()):
+                    if i % 2 == 0:
+                        new_ticks.append(np.round(tick))
+                        new_ticks_labels.append(str(int(np.round(tick))))
 
-        cbar.set_ticks(new_ticks);
-        cbar.set_ticklabels(new_ticks_labels);
+                cbar.set_ticks(new_ticks);
+                cbar.set_ticklabels(new_ticks_labels);
 
-        # override if vmin is provided, assume vmax is provided too for now
-        if vmin is not None:
-            cbar.set_ticks([vmin, (vmax + vmin) / 2.0, vmax]);
-            cbar.set_ticklabels(['%d' % (i) for i in [vmin, (vmax + vmin) / 2.0, vmax]]);
-        cbar.ax.tick_params(labelsize=18)
-        cbar.set_label(label, fontsize=26, weight='bold')
+                # override if vmin is provided, assume vmax is provided too for now
+                if vmin is not None:
+                    cbar.set_ticks([vmin, (vmax + vmin) / 2.0, vmax]);
+                    cbar.set_ticklabels(['%d' % (i) for i in [vmin, (vmax + vmin) / 2.0, vmax]]);
+                cbar.ax.tick_params(labelsize=18)
+                cbar.set_label(label, fontsize=22, weight='bold')
 
-    ax.axis('off')
-    if std is not None:
-        draw_circle_group(ax, 100 * np.array(mu), 100 * np.array(std))
-    if frac:
-        draw_circle_frac(ax, np.array(mu), color=color)
-    else:
-        draw_circle(ax, 100 * np.array(mu), color=color, fs=fs, xshift=xshift, yshift=yshift)
-    if savepath is not None:
-        if not cbar:
-            plt.tight_layout()
-        plt.savefig(savepath, dpi=600)
-    plt.show()
+            ax.axis('off')
+            if std is not None:
+                draw_circle_group(ax, 100 * np.array(mu), 100 * np.array(std))
+            if frac:
+                draw_circle_frac(ax, np.array(mu), color=color)
+            else:
+                draw_circle(ax, 100 * np.array(mu), color=color, fs=32, xshift=xshift, yshift=yshift)
+            if savepath is not None:
+                if not cbar:
+                    plt.tight_layout()
+                plt.savefig(savepath, dpi=600)
+            # plt.show()
+        else:
+            print(f"Data or mu is None for subject: {sub_name}. Skipping this subject...")
+            return
+    except Exception as e:
+        print(f"Error in plotting bullseye for subject: {sub_name}, error: {e}")
+        print("Skipping this subject...")
+        pass
 
 
-def draw_circle_frac(ax, mu, width=4, fs=20, color='white'):
+def draw_circle_frac(ax, mu, width=8, fs=28, color='white'):
     circle1 = plt.Circle((0, 0), 1, color='black', fill=False, linewidth=width)
     circle2 = plt.Circle((0, 0), 2, color='black', fill=False, linewidth=width)
     circle3 = plt.Circle((0, 0), 3, color='black', fill=False, linewidth=width)

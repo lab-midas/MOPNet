@@ -1,0 +1,76 @@
+
+# database paths
+database_paths:
+  ukbb_data_path: "/mnt/qdata/rawdata/UKBIOBANK/ukbdata_70k/sa_heart/processed/seg/"
+  nako_data_path: "/mnt/qdata/rawdata/NAKO_706/NAKO_706_MRT/processed/Cine-SSFP-SAX/seg/"
+  nako_data_path_raw: "/mnt/qdata/rawdata/NAKO_706/NAKO_706_nifti/Cine-SSFP-SAX/"
+  ukbb_data_path_raw: "/mnt/qdata/rawdata/UKBIOBANK/ukbdata_70k/sa_heart/raw/"
+  nako_meta_data_path: "/mnt/qdata/rawdata/NAKO_706/NAKO_706_META/30k/NAKO-707_export_baseline.csv"
+  ukbb_meta_data_path: "/mnt/qdata/rawdata/UKBIOBANK/ukbdata_70k/"
+
+save_path: "/home/students/studpradh1/Code/saved_data"
+
+model_configs:
+  model_config_json_path: "/home/students/studpradh1/Code/MOPNet_final/configs/train_reg_acc.json"
+  flo_save_dir: "motion_v07"        # to save motion fields for Nako & Ukbb
+  aha_plot_path: "eval/AHA7"
+  strain_path: "eval/STRAIN7"
+  ckpt_path: "/home/students/studpradh1/Code/MOPNet_final/scripts/checkpoints/joint_training_last.pth"      
+  R_list: [1] # 24  # acceleration factor
+  num_group_frames: 3
+  img_size: [224, 224]
+  sd: 1  # standard deviation of the gaussian noise
+
+class_labels:
+  LV: 1
+  RV: 3
+  MYO: 2
+  # BG: 0
+
+multi_processing:
+  dc_nako: 29624  # all files in raw directory
+  dc_ukbb: 67600  # all files in raw directory
+  bs_nako: 5926  # 5926 # 1/5 of the total number of files in the directory, since need ti run 5 parallel jobs
+  bs_ukbb: 13520 # 13520 # 1/5 of the total number of files in the directory, since need ti run 5 parallel 
+  # bs_nako: 1
+  # bs_ukbb: 1
+
+# pyradiomics settings
+pyradiomics:
+  setting:
+    binWidth: 25
+    label: 1
+    interpolator: 'sitkBSpline' # This is an enumerated value, here None is not allowed
+    resampledPixelSpacing:  # This disables resampling, as it is interpreted as None, to enable it, specify spacing in x, y, z as [x, y , z]
+    verbose: True
+
+  # Image types to use: "Original" for unfiltered image, for possible filters
+  imageType:
+    Original: {}
+
+  # Featureclasses, from which features must be calculated. If a featureclass is not mentioned, no features are calculated
+  # for that class. Otherwise, the specified features are calculated, or, if none are specified, all are calculated (excluding redundant/deprecated features).
+  featureClass:
+    # redundant Compactness 1, Compactness 2 an Spherical Disproportion features are disabled by default, they can be
+    # enabled by specifying individual feature names (as is done for glcm) and including them in the list.
+    shape: 
+      - 'MeshVolume'
+      - 'VoxelVolume'
+      - 'Maximum3DDiameter'
+      - 'Maximum2DDiameterSlice'
+      - 'Maximum2DDiameterColumn'
+      - 'Maximum2DDiameterRow'
+
+    firstorder: [] # specifying an empty list has the same effect as specifying nothing.
+
+    glcm:   # Disable SumAverage by specifying all other GLCM features available
+      - 'Autocorrelation'
+      - 'JointAverage'
+      - 'Contrast'
+      - 'Correlation'
+
+    glrlm: # for lists none values are allowed, in this case, all features are enabled
+
+    glszm:
+    
+    gldm:  # contains deprecated features, but as no individual features are specified, the deprecated features are not enabled
