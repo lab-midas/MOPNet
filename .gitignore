@@ -1,0 +1,11 @@
+__pycache__/
+*/__pycache__/
+**/__pycache__/
+***/__pycache__/
+.ipynb_checkpoints
+eval/__pycache__/
+scripts/wandb
+notebooks
+paper_figures
+paper_metrics
+configs
