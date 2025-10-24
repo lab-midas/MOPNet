@@ -3,9 +3,10 @@
 <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.9-ff69b4.svg" /></a>
 <a href="https://pytorch.org/"><img src="https://img.shields.io/badge/PyTorch-1.11-ee4c2c.svg" /></a>
 <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
+<a href="https://onlinelibrary.wiley.com/doi/10.1002/mrm.70137"><img src="https://img.shields.io/badge/Paper-Accepted-success.svg" /></a>
 
-This work has been accepted for publication in [Magnetic Resonance in Medicine]([https://onlinelibrary.wiley.com/doi/10.1002/mrm.70137]).
-
+This work has been accepted for publication in [Magnetic Resonance in Medicine](https://onlinelibrary.wiley.com/doi/10.1002/mrm.70137)
+ 
 ## About the Project
 
 This repository contains the official implementation of a deep learning framework for automated ventricular function assessment from fully sampled and accelerated cine MRI.
@@ -130,6 +131,7 @@ This project was inspired and developed with the help of the following repositor
 - [VideoFlow](https://github.com/XiaoyuShi97/VideoFlow) – for the motion estimation method.
 
 We gratefully acknowledge the authors for making their code publicly available, which greatly facilitated this work.
+
 
 
 
