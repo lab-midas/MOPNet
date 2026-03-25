@@ -22,7 +22,6 @@ class MyocardialStrain():
 
     def calculate_strain(self, lv_label=1):
         cx, cy, cz = center_of_mass(self.mask == lv_label)
-        nx, ny, nz = self.mask.shape
 
         self.flow_rot = roll_to_center(self.flow, cx, cy)
         self.mask_rot = roll_to_center(self.mask, cx, cy)
@@ -37,6 +36,14 @@ class MyocardialStrain():
         F.identity_add()
         F = F.dot(F.transpose(), F)
         F.identity_subtract()
+
+        # After calculating F and E in calculate_strain, but before convert_to_polar:
+        E_cart = 0.5 * F.asmat()[:, :, :, :2, :2]  # shape (Y,X,Z,2,2)
+
+        # For a few points, print the values:
+        print("Exx mean:", np.mean(E_cart[..., 0, 0][self.mask_rot == 2]))
+        print("Eyy mean:", np.mean(E_cart[..., 1, 1][self.mask_rot == 2]))
+        print("Exy mean:", np.mean(E_cart[..., 0, 1][self.mask_rot == 2]))
 
         self.Err, self.Ecc, self.Erc, self.Ecr = convert_to_polar(mask=self.mask_rot,
                                                                   E=0.5 * F.asmat()[:, :, :, :2, :2])
@@ -85,15 +92,9 @@ def convert_to_polar(mask, E):
         Exx, Exy, Eyx, Eyy = E[:, :, k, 0, 0], E[:, :, k, 0, 1], E[:, :, k, 1, 0], E[:, :, k, 1, 1]
         # Compute polar strain components using transformations
         Err[:, :, k] += cos * (cos * Exx + sin * Exy) + sin * (cos * Eyx + sin * Eyy)
-        Ecc[:, :, k] += -sin * (-sin * Exx + cos * Exy) + cos * (-sin * Eyx + cos * Eyy)
+        Ecc[:, :, k] += sin * (-sin * Exx + cos * Exy) - cos * (-sin * Eyx + cos * Eyy)
         Erc[:, :, k] += cos * (-sin * Exx + cos * Exy) + sin * (-sin * Eyx + cos * Eyy)
         Ecr[:, :, k] += -sin * (cos * Exx + sin * Exy) + cos * (cos * Eyx + sin * Eyy)
-
-
-    # fig, ax = plt.subplots(1,2)
-    # ax[0].imshow(Ecc[:,:,4])
-    # ax[1].imshow(Err[:,:,4])
-    # plt.show()
 
     return Err, Ecc, Erc, Ecr
 
@@ -154,26 +155,11 @@ class PolarMap():
         Err[mask != label] = 0
         Ecc[mask != label] = 0
 
-        #plt.imshow(mask[:, :, 6])
-        #plt.show()
-
         # rotate to have RV center of mass on the right
         angle = _get_lv2rv_angle(mask)
         Ecc = rotate(Ecc, -angle, reshape=False, order=0)
         Err = rotate(Err, -angle, reshape=False, order=0)
         mask = rotate(mask, -angle, reshape=False, order=1).clip(0, 3).round()
-
-        plt.imshow(mask[:, :, 6])
-        plt.show()
-
-        # roll to center
-        #cx, cy = center_of_mass(mask > 1)[:2]
-        #Ecc = np.flipud(np.rot90(_roll_to_center(Ecc, cx, cy)))
-        #Err = np.flipud(np.rot90(_roll_to_center(Err, cx, cy)))
-        #mask = np.flipud(np.rot90(_roll_to_center(mask, cx, cy)))
-
-        #plt.imshow(mask[:, :, 6])
-        #plt.show()
 
         # remove slices that do not contain tissue labels
         ID = mask.sum(axis=(0, 1)) > 0
